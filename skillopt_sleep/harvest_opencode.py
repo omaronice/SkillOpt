@@ -30,7 +30,7 @@ from skillopt_sleep.types import SessionDigest
 
 OPENCODE_REPLAY_AGENT_RE = re.compile(r"skillopt-sleep-[0-9a-f]{32}\Z")
 
-_REQUIRED_COLUMNS = {
+_REQUIRED_COLUMNS_V1 = {
     "session": {
         "id",
         "parent_id",
@@ -41,6 +41,19 @@ _REQUIRED_COLUMNS = {
     },
     "message": {"id", "session_id", "time_created", "data"},
     "part": {"id", "message_id", "session_id", "time_created", "data"},
+}
+
+_REQUIRED_COLUMNS_V2 = {
+    "session_v2": {
+        "id",
+        "parent_id",
+        "directory",
+        "agent",
+        "time_created",
+        "time_updated",
+    },
+    "session_message": {"id", "session_id", "type", "time_created", "data"},
+    "session_part": {"message_id", "session_id", "ordinal", "time_created", "data"},
 }
 
 
@@ -107,15 +120,20 @@ def _table_columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
 
 
-def _has_supported_schema(connection: sqlite3.Connection) -> bool:
-    table_names = {row[0] for row in connection.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")}
-    for table, required in _REQUIRED_COLUMNS.items():
-        if table not in table_names:
-            return False
-        columns = _table_columns(connection, table)
-        if not required.issubset(columns):
-            return False
-    return True
+def _detect_schema_version(connection: sqlite3.Connection) -> Optional[str]:
+    table_names = {
+        row[0]
+        for row in connection.execute(
+            "SELECT name FROM sqlite_schema WHERE type = 'table'"
+        )
+    }
+    for version, spec in (("v2", _REQUIRED_COLUMNS_V2), ("v1", _REQUIRED_COLUMNS_V1)):
+        if all(
+            table in table_names and required.issubset(_table_columns(connection, table))
+            for table, required in spec.items()
+        ):
+            return version
+    return None
 
 
 def _load_object(raw: Any) -> Optional[dict[str, Any]]:
@@ -140,9 +158,7 @@ def _sanitize_tool_name(value: Any) -> str:
 
 def _tool_name(part: dict[str, Any]) -> str:
     if part.get("type") == "tool":
-        return _sanitize_tool_name(part.get("tool"))
-    # Older OpenCode exports used this shape. It is safe to accept because only
-    # the short name is read; arguments and results remain ignored.
+        return _sanitize_tool_name(part.get("tool") or part.get("name"))
     if part.get("type") == "tool-invocation":
         invocation = part.get("toolInvocation")
         if isinstance(invocation, dict):
@@ -154,7 +170,11 @@ def _millis_to_iso(value: Any) -> str:
     if type(value) not in {int, float} or value <= 0:
         return ""
     try:
-        return datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+        return (
+            datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
     except (OSError, OverflowError, ValueError):
         return ""
 
@@ -165,8 +185,6 @@ def _iso_to_millis(value: Optional[str]) -> Optional[int]:
     try:
         normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
         parsed = datetime.fromisoformat(normalized)
-        # Sleep checkpoints without an offset are stored in local time, so let
-        # timestamp() interpret them in the host timezone.
         return int(parsed.timestamp() * 1000)
     except (OSError, TypeError, ValueError):
         return None
@@ -221,7 +239,7 @@ def _digest_session(
         message = _load_object(message_row["data"])
         if message is None:
             return None
-        role = message.get("role")
+        role = message.get("role") or message_row["role"]
         if role not in {"user", "assistant"}:
             continue
 
@@ -242,6 +260,9 @@ def _digest_session(
                 name = _tool_name(part)
                 if name:
                     message_tools.append(name)
+
+        if not texts and isinstance(message.get("text"), str):
+            texts.append(message["text"])
 
         text = _sanitize_text(texts)
         if role == "user":
@@ -295,7 +316,11 @@ def harvest_opencode(
     """Read root OpenCode sessions and return matching transcript digests."""
     if db_path == ":memory:":
         return []
-    path = os.path.abspath(os.path.expanduser(db_path)) if db_path else default_opencode_db()
+    path = (
+        os.path.abspath(os.path.expanduser(db_path))
+        if db_path
+        else default_opencode_db()
+    )
     if not path or not os.path.isfile(path):
         return []
     if limit < 0:
@@ -306,11 +331,22 @@ def harvest_opencode(
     try:
         connection = _open_database(path)
         connection.execute("BEGIN")
-        if not _has_supported_schema(connection):
+        schema_version = _detect_schema_version(connection)
+        if schema_version is None:
             connection.execute("ROLLBACK")
             return []
 
-        metadata_column = "metadata" if "metadata" in _table_columns(connection, "session") else "NULL AS metadata"
+        t_session = "session_v2" if schema_version == "v2" else "session"
+        t_message = "session_message" if schema_version == "v2" else "message"
+        t_part = "session_part" if schema_version == "v2" else "part"
+        msg_role_col = "type AS role" if schema_version == "v2" else "NULL AS role"
+        part_order_col = "ordinal" if schema_version == "v2" else "id"
+
+        metadata_column = (
+            "metadata"
+            if "metadata" in _table_columns(connection, t_session)
+            else "NULL AS metadata"
+        )
         session_where = "WHERE parent_id IS NULL"
         session_params: list[Any] = []
         if cutoff is not None:
@@ -318,7 +354,7 @@ def harvest_opencode(
             session_params.append(cutoff)
         session_rows = connection.execute(
             f"SELECT id, parent_id, directory, agent, {metadata_column}, "
-            "time_created, time_updated FROM session "
+            f"time_created, time_updated FROM {t_session} "
             f"{session_where} ORDER BY time_updated DESC, id DESC",
             session_params,
         )
@@ -330,11 +366,13 @@ def harvest_opencode(
                 continue
 
             messages = connection.execute(
-                "SELECT id, data FROM message WHERE session_id = ? ORDER BY time_created, id",
+                f"SELECT id, {msg_role_col}, data FROM {t_message} "
+                "WHERE session_id = ? ORDER BY time_created, id",
                 (session_id,),
             ).fetchall()
             parts = connection.execute(
-                "SELECT message_id, data FROM part WHERE session_id = ? ORDER BY message_id, id",
+                f"SELECT message_id, data FROM {t_part} "
+                f"WHERE session_id = ? ORDER BY message_id, {part_order_col}",
                 (session_id,),
             ).fetchall()
             parts_by_message: dict[str, list[sqlite3.Row]] = {}
