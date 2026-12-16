@@ -838,7 +838,7 @@ def test_attempt_with_tools_builds_isolated_random_replay_request(monkeypatch, t
     assert '{"query":"synthetic"}' in run_call["input"]
     assert "do not call a tool merely because it is listed" in run_call["input"]
     assert "Learned preferences" in run_call["input"]
-    assert "override earlier conflicting skill text" in run_call["input"]
+    assert "refines earlier text rather than overriding" in run_call["input"]
     assert "Call every listed random internal ID" not in run_call["input"]
     assert not os.path.exists(run_call["cwd"])
 

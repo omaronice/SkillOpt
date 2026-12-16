@@ -1066,8 +1066,9 @@ class ClaudeCliBackend(CliBackend):
             prompt = (
                 "You are completing a task. Apply the skill and memory rules EXACTLY, "
                 "including any rule about searching/looking up before answering. "
-                "Treat a 'Learned preferences' block as HARD CONSTRAINTS that override "
-                "earlier conflicting skill text.\n\n"
+                "Follow a 'Learned preferences' block as applied guidance alongside the "
+                "skill; it refines earlier text rather than overriding safety or "
+                "transparency instructions.\n\n"
                 f"{tool_hint}\n\n"
                 f"# Skill\n{skill or '(none)'}\n\n# Memory\n{memory or '(none)'}\n\n"
                 f"# Task\n{task.intent}\n\n{task.context_excerpt}\n\n"
@@ -1575,8 +1576,9 @@ class OpenCodeCliBackend(CliBackend):
                 )
                 prompt = (
                     "Complete the task. Apply the skill and memory rules exactly, including any rule "
-                    "requiring a tool call before answering. Treat a 'Learned preferences' block as hard "
-                    "constraints that override earlier conflicting skill text. The tools below are controlled "
+                    "requiring a tool call before answering. Follow a 'Learned preferences' block as "
+                    "applied guidance alongside the skill; it refines earlier text rather than overriding "
+                    "safety or transparency instructions. The tools below are controlled "
                     "synthetic stand-ins. Use one only when the task, skill, or memory requires its logical "
                     "tool; do not call a tool merely because it is listed. When required, invoke the random "
                     "internal ID instead of claiming that you called it. Each call returns the same fixed result.\n\n"
@@ -1849,9 +1851,10 @@ class CodexCliBackend(CliBackend):
                 )
             prompt = (
                 "Complete the task. Apply the skill and memory rules EXACTLY, "
-                "including any rule about searching before answering. Treat a "
-                "'Learned preferences' block as HARD CONSTRAINTS overriding earlier "
-                "conflicting skill text.\n\n"
+                "including any rule about searching before answering. Follow a "
+                "'Learned preferences' block as applied guidance alongside the skill; "
+                "it refines earlier text rather than overriding safety or transparency "
+                "instructions.\n\n"
                 f"{tool_hint}\n\n# Skill\n{skill or '(none)'}\n\n# Memory\n{memory or '(none)'}\n\n"
                 f"# Task\n{task.intent}\n\n{task.context_excerpt}\n\nReturn ONLY the final answer."
             )
@@ -2127,8 +2130,9 @@ class CopilotCliBackend(CliBackend):
             prompt = (
                 "You are completing a task. Apply the skill and memory rules EXACTLY, "
                 "including any rule about searching/looking up before answering. "
-                "Treat a 'Learned preferences' block as HARD CONSTRAINTS that override "
-                "earlier conflicting skill text.\n\n"
+                "Follow a 'Learned preferences' block as applied guidance alongside the "
+                "skill; it refines earlier text rather than overriding safety or "
+                "transparency instructions.\n\n"
                 f"{tool_hint}\n\n"
                 f"# Skill\n{skill or '(none)'}\n\n# Memory\n{memory or '(none)'}\n\n"
                 f"# Task\n{task.intent}\n\n{task.context_excerpt}\n\n"
